@@ -1,0 +1,9 @@
+/.venv/
+/.lab-tools/
+/data/
+__pycache__/
+*.py[cod]
+/stream/vendor/
+/stream/hls/**/*.ts
+/stream/dash/**/*.m4s
+/stream/dash/**/*.mp4

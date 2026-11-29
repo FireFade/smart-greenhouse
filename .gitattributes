@@ -1,0 +1,4 @@
+*.sh text eol=lf
+*.py text eol=lf
+*.mmd text eol=lf
+*.m3u8 text eol=lf
