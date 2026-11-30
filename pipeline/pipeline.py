@@ -81,19 +81,25 @@ def make_reference():
 
 
 def encode(codec, kbps, output):
-    options = ["-preset", "medium"] if codec == "libx264" else [
-        "-cpu-used", "6", "-threads", "6", "-row-mt", "1", "-tiles", "2x1",
-    ]
     rate = f"{kbps}k"
+    if codec == "libx264":
+        options = ["-preset", "medium", "-maxrate", f"{round(kbps * 1.1)}k"]
+    else:
+        options = ["-usage", "realtime", "-cpu-used", "8", "-threads", "6",
+                   "-row-mt", "1", "-tiles", "2x1", "-minrate", rate, "-maxrate", rate]
     start = time.perf_counter()
     ffmpeg("-loglevel", "error", "-i", REFERENCE, "-map", "0:v:0",
-           "-c:v", codec, *options, "-b:v", rate, "-maxrate", f"{round(kbps * 1.1)}k",
-           "-bufsize", f"{2 * kbps}k", "-pix_fmt", "yuv420p", "-an", output)
+           "-c:v", codec, *options, "-b:v", rate, "-bufsize", f"{2 * kbps}k",
+           "-pix_fmt", "yuv420p", "-an", output)
     return time.perf_counter() - start
 
 
 def compare(output):
-    graph = "[0:v][1:v]psnr=shortest=1[p];[0:v][1:v]ssim=shortest=1[s]"
+    graph = (
+        f"[0:v]settb=AVTB,setpts=N/({FPS}*TB),split=2[a][b];"
+        f"[1:v]settb=AVTB,setpts=N/({FPS}*TB),split=2[c][d];"
+        "[a][c]psnr=shortest=1[p];[b][d]ssim=shortest=1[s]"
+    )
     run = ffmpeg("-i", output, "-i", REFERENCE, "-filter_complex", graph,
                  "-map", "[p]", "-map", "[s]", "-f", "null", "-", capture=True)
     psnr = re.search(r"average:([\d.]+|inf)", run.stderr)
