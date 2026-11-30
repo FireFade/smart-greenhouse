@@ -1,0 +1,29 @@
+flowchart TB
+  subgraph video ["Мультимедійний канал"]
+    direction LR
+    camera["Камера / файл"] --> pipeline["Декодування, ROI, кодування"]
+    pipeline --> pack["Пакувальник HLS"]
+    pack --> http["HTTP-сервер"]
+    http -->|"M3U8, MPEG-TS"| player["Вебплеєр / QoE"]
+  end
+  subgraph telemetry ["Канал телеметрії"]
+    direction LR
+    sensors["Емулятор трьох сенсорів"]
+    edge["Edge broker"]
+    gateway["Шлюз"]
+    outbox[("SQLite outbox")]
+    cloud["Cloud broker"]
+    collector["Підписник та валідація"]
+    database[("SQLite покази та аномалії")]
+    stats["Статистика"]
+    state["Локальний підписник стану"]
+    sensors -->|"JSON /tele QoS 0"| edge
+    sensors -->|"Стан /state QoS 1 retained"| edge
+    edge --> state
+    edge --> gateway
+    gateway <-->|"Запис перед публікацією"| outbox
+    gateway -->|"MQTT QoS 1 та PUBACK"| cloud
+    cloud --> collector
+    collector --> database
+    database --> stats
+  end

@@ -1,0 +1,27 @@
+flowchart LR
+  subgraph edge ["Edge · вузол теплиці"]
+    direction TB
+    camera["Локальне джерело відео"]
+    media["Конвеєр і пакувальник"]
+    ts[("HLS-файли")]
+    sensors["Контейнер sensors"]
+    eb["Контейнер edge-broker"]
+    gateway["Контейнер gateway<br/>0,50 CPU, 128 МБ"]
+    ev[("Том outbox")]
+    camera --> media --> ts
+    sensors --> eb --> gateway
+    gateway --- ev
+  end
+  subgraph cloud ["Сервер / cloud"]
+    direction TB
+    cb["Контейнер cloud-broker"]
+    collector["Контейнер collector"]
+    cv[("Том SQLite показів")]
+    http["HTTP-медіасервіс"]
+    cb --> collector --- cv
+    cv --> stats["Статистика"]
+  end
+  browser["Клієнтський браузер"]
+  gateway -->|"MQTT QoS 1 через cloud-мережу"| cb
+  ts -->|"Готові стиснені артефакти"| http
+  http -->|"HTTP HLS"| browser
