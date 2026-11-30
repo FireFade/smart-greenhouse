@@ -1,0 +1,101 @@
+name: mmss
+x-broker: &broker
+  image: eclipse-mosquitto:2
+  healthcheck:
+    test: ["CMD", "mosquitto_sub", "-h", "127.0.0.1", "-t", "$$SYS/broker/version", "-C", "1", "-W", "3"]
+    interval: 4s
+    timeout: 4s
+    retries: 10
+
+x-app: &app
+  image: mmss-greenhouse:local
+  build: .
+  init: true
+
+services:
+  edge-broker:
+    <<: *broker
+    networks: [edge]
+    ports: ["127.0.0.1:1883:1883"]
+    volumes:
+      - ./broker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - edge-broker-data:/mosquitto/data
+    cpus: 0.35
+    mem_limit: 64m
+
+  cloud-broker:
+    <<: *broker
+    networks: [cloud]
+    ports: ["127.0.0.1:1884:1883"]
+    volumes:
+      - ./broker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - cloud-broker-data:/mosquitto/data
+
+  collector:
+    <<: *app
+    command: ["python", "collector.py"]
+    environment:
+      MQTT_HOST: cloud-broker
+      READINGS_DB: /data/readings.sqlite
+      READY_FILE: /tmp/collector-ready
+    networks: [cloud]
+    volumes: [readings:/data]
+    depends_on:
+      cloud-broker:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/collector-ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+
+  gateway:
+    <<: *app
+    command: ["python", "gateway.py"]
+    environment:
+      EDGE_HOST: edge-broker
+      CLOUD_HOST: cloud-broker
+      CLOUD_PORT: "1883"
+      OUTBOX_DB: /data/outbox.sqlite
+      OUTBOX_CAPACITY: "${OUTBOX_CAPACITY:-50000}"
+      FORWARD_WINDOW: "${FORWARD_WINDOW:-64}"
+      READY_FILE: /tmp/gateway-ready
+    networks: [edge, cloud]
+    volumes: [outbox:/data]
+    cpus: 0.50
+    mem_limit: 128m
+    depends_on:
+      edge-broker:
+        condition: service_healthy
+      collector:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/gateway-ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+
+  sensors:
+    <<: *app
+    command: ["python", "sensors.py"]
+    environment:
+      MQTT_HOST: edge-broker
+      BOOT_DB: /data/boot.sqlite
+      HZ: "${HZ:-0}"
+      DURATION: "${DURATION:-0}"
+    networks: [edge]
+    volumes: [boots:/data]
+    depends_on:
+      gateway:
+        condition: service_healthy
+
+networks:
+  edge: {}
+  cloud: {}
+
+volumes:
+  edge-broker-data: {}
+  cloud-broker-data: {}
+  readings: {}
+  outbox: {}
+  boots: {}
