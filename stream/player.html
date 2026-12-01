@@ -8,91 +8,186 @@
     :root { font: 16px/1.55 system-ui, sans-serif; color: #172c22; background: #f5f7f0; }
     body { margin: 0; }
     main { max-width: 54rem; margin: auto; padding: 2rem 1rem; }
-    h1 { margin: 0 0 1rem; font-size: clamp(1.65rem, 4vw, 2.55rem); }
-    video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #0d2017; border-radius: .7rem; }
-    .controls { display: flex; flex-wrap: wrap; gap: .7rem; align-items: center; margin: 1rem 0; }
-    button, input { font: inherit; border-radius: .45rem; padding: .5rem .75rem; }
-    input { border: 1px solid #789584; }
+    h1 { margin: 0 0 .5rem; font-size: clamp(1.65rem, 4vw, 2.55rem); }
+    h2 { font-size: 1.25rem; margin: 1.25rem 0 .25rem; }
+    p { margin: .4rem 0; }
+    video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #0d2017; border-radius: .7rem; margin: 1rem 0; }
+    .controls { display: flex; flex-wrap: wrap; gap: .7rem; align-items: center; margin: 1rem 0 .4rem; }
+    button, select { font: inherit; border-radius: .45rem; padding: .5rem .75rem; }
+    select { border: 1px solid #789584; color: inherit; background: white; }
     button { color: white; background: #1b5a3a; border: 1px solid #1b5a3a; cursor: pointer; }
-    button:disabled { opacity: .55; cursor: progress; }
+    button:disabled { opacity: .55; cursor: default; }
+    #stop { background: transparent; color: #1b5a3a; }
+    .help { color: #3e594b; }
+    progress { width: 100%; accent-color: #1b5a3a; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #e5eee3; padding: .85rem; border-radius: .5rem; }
+    summary { cursor: pointer; }
   </style>
   <script src="vendor/hls.min.js"></script>
 </head>
 <body>
 <main>
-  <h1>Відео з розумної теплиці</h1>
+  <h1>Розумна теплиця · адаптивне відео</h1>
+  <p>ЛР №2. Порівняй, як один запис відтворюється за різної швидкості завантаження.</p>
   <video id="video" controls muted playsinline preload="none"></video>
   <div class="controls">
     <label for="profile">Профіль мережі</label>
-    <input id="profile" value="П1" size="6">
-    <button id="start" type="button">Старт</button>
+    <select id="profile" aria-describedby="profile-help">
+      <option value="P1">П1 · 10 Мбіт/с · 20 мс</option>
+      <option value="P2">П2 · 1,6 Мбіт/с · 150 мс</option>
+      <option value="P3">П3 · 0,5 Мбіт/с · 400 мс</option>
+    </select>
+    <button id="start" type="button" disabled>Старт</button>
+    <button id="stop" type="button" disabled>Зупинити</button>
   </div>
-  <p id="status" role="status">Готово до відтворення</p>
-  <h2>Результат QoE</h2>
-  <pre id="result" aria-live="polite">З’явиться після завершення відео.</pre>
+  <p id="profile-help" class="help"></p>
+  <p id="status" role="status">Підготовка плеєра…</p>
+  <progress id="progress" value="0" max="60" aria-label="Хід відтворення"></progress>
+  <h2>Показники QoE</h2>
+  <p id="result" aria-live="polite">Запусти відео, щоб виміряти час запуску, зупинки та якість.</p>
+  <details id="csv-details" hidden>
+    <summary>Рядок вимірювання CSV</summary>
+    <pre id="csv"></pre>
+  </details>
 </main>
 <script>
   const video = document.querySelector('#video');
   const profile = document.querySelector('#profile');
+  const help = document.querySelector('#profile-help');
   const status = document.querySelector('#status');
   const result = document.querySelector('#result');
+  const progress = document.querySelector('#progress');
   const start = document.querySelector('#start');
-  const source = 'hls/master.m3u8';
-  let hls, run;
+  const stop = document.querySelector('#stop');
+  const csv = document.querySelector('#csv');
+  const csvDetails = document.querySelector('#csv-details');
+  const watchdogMs = 180_000;
+  let emulated = false;
+  let hls;
+  let run;
+
+  async function prepare() {
+    if (new URLSearchParams(location.search).get('mode') !== 'devtools') {
+      try {
+        const response = await fetch('qoe-network', {signal: AbortSignal.timeout(3000)});
+        emulated = response.status === 204;
+      } catch {
+        emulated = false;
+      }
+    }
+    help.textContent = emulated
+      ? 'Локальний сервер імітує швидкість завантаження й затримку цього потоку. П3 може перериватися через нестачу смуги.'
+      : 'Режим DevTools. Тут вибирається назва для CSV, а обмеження мережі задається в Chrome DevTools → Network.';
+    start.disabled = false;
+    status.textContent = 'Готово до відтворення';
+  }
+
+  function setRunning(active) {
+    start.disabled = active;
+    profile.disabled = active;
+    stop.disabled = !active;
+    video.controls = !active;
+  }
+
+  function closeRun() {
+    if (run) clearInterval(run.timer);
+    run = null;
+    setRunning(false);
+  }
+
+  function stopPlayer() {
+    video.pause();
+    if (hls) {
+      hls.destroy();
+      hls = null;
+    }
+  }
 
   function fail(message) {
-    status.textContent = message;
-    if (run) run.failed = true;
-    start.disabled = false;
+    window.qoeError = message;
+    closeRun();
+    stopPlayer();
+    status.textContent = 'Вимірювання не завершено';
+    result.textContent = message;
+  }
+
+  function updateProgress() {
+    if (!run) return;
+    const now = performance.now();
+    if (now - run.begin >= watchdogMs) {
+      fail('Відтворення не завершилося за 3 хвилини. Перевір локальний сервер і повтори вимірювання.');
+      return;
+    }
+    const time = Math.floor(video.currentTime);
+    const total = Math.round(Number.isFinite(video.duration) ? video.duration : 60);
+    progress.max = total;
+    progress.value = time;
+    if (run.first === null) {
+      status.textContent = 'Завантаження HLS…';
+      return;
+    }
+    const phase = video.paused ? 'Призупинено' : (run.waiting !== null ? 'Буферизація' : 'Відтворення');
+    const level = run.height ? ' · ' + run.height + 'p' : '';
+    const label = phase + ' · ' + time + ' / ' + total + ' с' + level;
+    if (status.textContent !== label) status.textContent = label;
   }
 
   function begin() {
-    if (!/^[\p{L}\p{N}_.-]{1,20}$/u.test(profile.value)) {
-      status.textContent = 'Вкажи коротку назву профілю без пробілів.';
-      profile.focus();
-      return;
-    }
+    window.lastQoe = undefined;
+    window.qoeError = undefined;
+    csvDetails.hidden = true;
     if (!window.Hls?.isSupported()) {
-      fail('Потрібен Chromium з Media Source Extensions і локальний vendor/hls.min.js.');
+      fail('Потрібен Chrome або Edge з підтримкою HLS і локальний файл vendor/hls.min.js.');
       return;
     }
-    if (hls) hls.destroy();
+    stopPlayer();
     video.removeAttribute('src');
     video.load();
-    result.textContent = 'Триває вимірювання…';
-    status.textContent = 'Завантаження HLS…';
-    start.disabled = true;
-    run = {
-      profile: profile.value, begin: performance.now(), first: null, waiting: null,
-      stalls: 0, stallMs: 0, switches: 0, previous: null, fragments: new Map(),
+    progress.value = 0;
+    setRunning(true);
+    const code = profile.value;
+    const stream = emulated ? 'testnet/' + code + '/' + crypto.randomUUID().replaceAll('-', '') + '/' : '';
+    const current = {
+      label: 'П' + code.slice(1), begin: performance.now(), first: null, waiting: null,
+      stalls: 0, stallMs: 0, switches: 0, previous: null, fragments: new Map(), height: null,
     };
+    run = current;
+    current.timer = setInterval(updateProgress, 300);
+    result.textContent = 'Результат з’явиться після завершення всього відео.';
+    updateProgress();
     hls = new Hls({testBandwidth: false, startLevel: 0, maxBufferLength: 20});
     hls.on(Hls.Events.FRAG_CHANGED, (_, {frag}) => {
-      if (!run || frag.type !== 'main') return;
+      if (run !== current || frag.type !== 'main') return;
       const level = hls.levels[frag.level];
       if (!level) return;
-      if (run.previous !== null && run.previous !== frag.level) run.switches++;
-      run.previous = frag.level;
-      run.fragments.set(frag.sn, {height: level.height, kbps: level.bitrate / 1000,
-                                  duration: frag.duration});
-      status.textContent = level.height + 'p · ' + Math.round(level.bitrate / 1000) + ' кбіт/с';
+      if (current.previous !== null && current.previous !== frag.level) current.switches++;
+      current.previous = frag.level;
+      current.height = level.height;
+      current.fragments.set(frag.sn, {height: level.height, kbps: level.bitrate / 1000,
+                                      duration: frag.duration});
+      updateProgress();
     });
     hls.on(Hls.Events.ERROR, (_, info) => {
-      if (info.fatal) fail('Помилка HLS: ' + info.details);
+      if (run === current && info.fatal) fail('Відео не завантажилося (' + info.details + ').');
     });
-    hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(err => fail(err.message)));
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      if (run !== current) return;
+      video.play().catch(() => {
+        if (run === current) fail('Браузер перервав запуск відео. Натисни «Старт» ще раз.');
+      });
+    });
     hls.attachMedia(video);
-    hls.loadSource(source);
+    hls.loadSource(stream + 'hls/master.m3u8');
   }
 
   video.addEventListener('waiting', () => {
     if (run && run.first !== null && run.waiting === null && !video.paused && !video.seeking && !video.ended) {
       run.waiting = performance.now();
+      updateProgress();
     }
   });
   video.addEventListener('playing', () => {
-    if (!run || run.failed) return;
+    if (!run) return;
     const now = performance.now();
     if (run.first === null) run.first = now - run.begin;
     if (run.waiting !== null) {
@@ -100,15 +195,15 @@
       run.stallMs += now - run.waiting;
       run.waiting = null;
     }
+    updateProgress();
   });
-  video.addEventListener('seeking', () => {
-    if (run && !video.ended && video.currentTime > .25) run.seeked = true;
+  video.addEventListener('error', () => {
+    if (run) fail('Браузер повідомив про помилку відтворення відео.');
   });
   video.addEventListener('ended', () => {
-    if (!run || run.first === null || run.failed) return;
-    start.disabled = false;
-    if (run.seeked) {
-      fail('Під час вимірювання була перемотка. Повтори прогін без перемотування.');
+    if (!run) return;
+    if (run.first === null || !run.fragments.size) {
+      fail('Для підсумку бракує даних про відтворення. Повтори прогін.');
       return;
     }
     const heights = {};
@@ -119,17 +214,29 @@
       heights[frag.height] = (heights[frag.height] || 0) + frag.duration;
     }
     const metrics = {
-      profile: run.profile, startup_s: +(run.first / 1000).toFixed(3),
+      profile: run.label, startup_s: +(run.first / 1000).toFixed(3),
       switches: run.switches, stalls: run.stalls, stall_s: +(run.stallMs / 1000).toFixed(3),
-      avg_kbps: duration ? Math.round(bitrateSum / duration) : 0,
-      levels_s: heights, video_s: video.duration,
+      avg_kbps: Math.round(bitrateSum / duration), levels_s: heights, video_s: video.duration,
     };
     window.lastQoe = metrics;
-    result.textContent = [metrics.profile, metrics.startup_s, metrics.switches,
+    closeRun();
+    progress.value = progress.max;
+    status.textContent = 'Вимірювання завершено';
+    result.textContent = 'Старт за ' + metrics.startup_s.toFixed(2) + ' с · перемикань якості ' +
+      metrics.switches + ' · зупинок ' + metrics.stalls + ' (' + metrics.stall_s.toFixed(2) +
+      ' с) · середній бітрейт ' + metrics.avg_kbps + ' кбіт/с.';
+    csv.textContent = [metrics.profile, metrics.startup_s, metrics.switches,
       metrics.stalls, metrics.stall_s, metrics.avg_kbps].join(',');
-    status.textContent = 'Відтворення завершено';
+    csvDetails.hidden = false;
   });
-  start.addEventListener('click', () => { window.lastQoe = undefined; begin(); });
+  start.addEventListener('click', begin);
+  stop.addEventListener('click', () => {
+    closeRun();
+    stopPlayer();
+    status.textContent = 'Вимірювання зупинено';
+    result.textContent = 'Натисни «Старт», щоб почати новий прогін.';
+  });
+  prepare();
 </script>
 </body>
 </html>

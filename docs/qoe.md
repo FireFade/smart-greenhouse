@@ -51,7 +51,9 @@
 mkdir -p stream/vendor
 npm install --prefix .lab-tools hls.js@1.7.4
 cp .lab-tools/node_modules/hls.js/dist/hls.min.js stream/vendor/hls.min.js
-python -m http.server 8000 --bind 127.0.0.1
+python stream/serve_player.py
 ```
 
-Відкрийте [локальний плеєр](http://127.0.0.1:8000/stream/player.html) у Chrome. Профілі можна виставити в DevTools Network. Для автоматизованого повторення встановіть `playwright` у Python-середовище, зупиніть зайві процеси з великим навантаженням і виконайте `python stream/measure_qoe.py --output data/qoe-repeat.csv`. Runner запускає власний локальний сервер.
+Відкрийте [локальний плеєр](http://127.0.0.1:8000/stream/player.html) у Chrome, виберіть П1, П2 або П3 й натисніть «Старт». Плеєр показує хід відтворення, роздільність, буферизацію й підсумок після завершення. Сервер застосовує швидкість завантаження й затримку до запитів лише цього HLS-потоку. Емуляція відвантаження та налаштування інших вкладок браузера не зачіпаються.
+
+Для повторення саме наведеного вище експерименту використовуйте Chrome DevTools Network разом із [режимом DevTools](http://127.0.0.1:8000/stream/player.html?mode=devtools). У цьому режимі перемикач плеєра лише задає назву рядка CSV. Автоматичний запуск відтворює ті самі налаштування браузера. Встановіть `playwright` у Python-середовище та виконайте `python stream/measure_qoe.py --output data/qoe-repeat.csv`.

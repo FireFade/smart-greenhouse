@@ -10,12 +10,12 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+if __package__:
+    from .serve_player import PROFILES
+else:
+    from serve_player import PROFILES
+
 ROOT = Path(__file__).resolve().parents[1]
-PROFILES = {
-    "П1": (10000, 2000, 20),
-    "П2": (1600, 750, 150),
-    "П3": (500, 500, 400),
-}
 FIELDS = ["profile", "startup_s", "switches", "stalls", "stall_s", "avg_kbps"]
 
 
@@ -39,15 +39,15 @@ def measure(browser, url, name):
             "downloadThroughput": down * 1000 / 8,
             "uploadThroughput": up * 1000 / 8,
         })
-        page.locator("#profile").fill(name)
+        page.locator("#profile").select_option(value=f"P{name[-1]}")
         page.locator("#start").click()
         page.wait_for_function(
-            "window.lastQoe || document.querySelector('#status').textContent.startsWith('Помилка')",
+            "window.lastQoe || window.qoeError",
             timeout=240_000,
         )
         row = page.evaluate("window.lastQoe")
         if not row or not row["levels_s"] or abs(row["video_s"] - 60) > 0.2:
-            raise RuntimeError(f"{name}: invalid playback. {page.locator('#status').inner_text()}")
+            raise RuntimeError(f"{name}: invalid playback. {page.evaluate('window.qoeError') or page.locator('#status').inner_text()}")
         return row
     finally:
         context.close()
@@ -66,7 +66,7 @@ def main():
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            url = f"http://127.0.0.1:{server.server_port}/stream/player.html"
+            url = f"http://127.0.0.1:{server.server_port}/stream/player.html?mode=devtools"
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(channel=args.channel, headless=True)
                 details = args.output.with_suffix(".runs.jsonl")
