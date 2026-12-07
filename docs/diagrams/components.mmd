@@ -2,6 +2,10 @@ flowchart TB
   subgraph video ["Мультимедійний канал"]
     direction LR
     camera["Камера / файл"] --> pipeline["Декодування, ROI, кодування"]
+    pipeline -->|"Ділянка 2 рази/с"| detector["MobileNetV2 / ONNX Runtime"]
+    detector -->|"Клас 0 або 1"| overlay["Позначка на кадрі"]
+    pipeline -->|"Кадр"| overlay
+    overlay --> annotated["MP4 і журнал CSV"]
     pipeline --> pack["Пакувальник HLS"]
     pack --> http["HTTP-сервер"]
     http -->|"M3U8, MPEG-TS"| player["Вебплеєр / QoE"]

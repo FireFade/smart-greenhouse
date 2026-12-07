@@ -8,7 +8,12 @@ flowchart LR
     eb["Контейнер edge-broker"]
     gateway["Контейнер gateway<br/>0,50 CPU, 128 МБ"]
     ev[("Том outbox")]
+    detector["MobileNetV2 float32<br/>2 заміри/с, 1 потік"]
+    annotations[("MP4 з позначками і CSV")]
     camera --> media --> ts
+    media -->|"Ділянка кадру"| detector
+    detector -->|"Ознака рослини"| annotations
+    media -->|"Відеоряд"| annotations
     sensors --> eb --> gateway
     gateway --- ev
   end
