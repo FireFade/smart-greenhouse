@@ -7,3 +7,4 @@ __pycache__/
 /stream/hls/**/*.ts
 /stream/dash/**/*.m4s
 /stream/dash/**/*.mp4
+/ai/models/*.onnx

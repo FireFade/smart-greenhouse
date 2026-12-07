@@ -1,0 +1,3 @@
+model,frames,acc,mae,agree
+float32,30,1.0,0.0,1.0
+int8,30,1.0,0.0,1.0

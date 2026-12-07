@@ -4,6 +4,7 @@ import argparse
 import csv
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 SOURCE = DATA / "source.mp4"
 REFERENCE = DATA / "reference.mkv"
+AI_REFERENCE = DATA / "reference-ai.mp4"
 RESULT = ROOT / "results" / "encoding.csv"
 WIDTH, HEIGHT, SOURCE_FPS, FPS, DURATION = 1280, 720, 30, 15, 60
 VARIANTS = [("H.264", "libx264", 1000), ("H.264", "libx264", 2000),
@@ -45,7 +47,7 @@ def transform(frame):
     return cv2.resize(roi, (WIDTH, HEIGHT), interpolation=interp)
 
 
-def make_reference():
+def make_reference(reference=REFERENCE, overlay=None):
     cap = cv2.VideoCapture(str(SOURCE))
     if not cap.isOpened():
         raise ValueError(f"Cannot open {SOURCE}")
@@ -53,11 +55,14 @@ def make_reference():
         cap.release()
         raise ValueError("Normalize the input to 30 fps before processing.")
 
-    temp = DATA / "reference.partial.mkv"
+    temp = reference.with_suffix(f".partial{reference.suffix}")
+    codec = ["-c:v", "ffv1"] if overlay is None else [
+        "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-movflags", "+faststart",
+    ]
     proc = subprocess.Popen(
         [get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
          "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{WIDTH}x{HEIGHT}",
-         "-r", str(FPS), "-i", "pipe:0", "-an", "-c:v", "ffv1",
+         "-r", str(FPS), "-i", "pipe:0", "-an", *codec,
          "-pix_fmt", "yuv420p", str(temp)],
         stdin=subprocess.PIPE,
     )
@@ -69,7 +74,10 @@ def make_reference():
                 if not ok:
                     break
                 if index % (SOURCE_FPS // FPS) == 0:
-                    proc.stdin.write(transform(frame).tobytes())
+                    rendered = transform(frame)
+                    if overlay is not None:
+                        overlay(frame, rendered, index)
+                    proc.stdin.write(rendered.tobytes())
                     written += 1
     finally:
         cap.release()
@@ -77,7 +85,38 @@ def make_reference():
     if returncode or written != DURATION * FPS:
         temp.unlink(missing_ok=True)
         raise RuntimeError(f"The 60 s reference needs 900 frames. Wrote {written}.")
-    temp.replace(REFERENCE)
+    temp.replace(reference)
+
+
+def make_ai_reference(model):
+    sys.path.insert(0, str(ROOT))
+    from ai.detect import Detector, crop
+
+    detector = Detector(model)
+    rows = []
+    label = 0
+
+    def overlay(raw, rendered, index):
+        nonlocal label
+        tick = index * 2 // SOURCE_FPS
+        if tick == len(rows):
+            start = time.perf_counter()
+            label, _ = detector(crop(raw))
+            frame_ms = (time.perf_counter() - start) * 1000
+            rows.append((round(index / SOURCE_FPS, 3), label, round(frame_ms, 3)))
+        message = f"Plant: {'present' if label else 'absent'}"
+        cv2.rectangle(rendered, (24, 24), (318, 76), (20, 27, 25), cv2.FILLED)
+        cv2.putText(rendered, message, (38, 59), cv2.FONT_HERSHEY_SIMPLEX, 0.9,
+                    (240, 249, 240), 2, cv2.LINE_AA)
+
+    make_reference(AI_REFERENCE, overlay)
+    result = ROOT / "results/people.csv"
+    result.parent.mkdir(exist_ok=True)
+    with result.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("t_s", "people", "frame_ms"))
+        writer.writerows(rows)
+    print(f"{len(rows)} samples in {result}. Annotated video: {AI_REFERENCE}")
 
 
 def encode(codec, kbps, output):
@@ -141,12 +180,19 @@ def main():
     parser.add_argument("--reference-only", action="store_true")
     parser.add_argument("--reuse-reference", action="store_true")
     parser.add_argument("--ffmpeg-path", action="store_true")
+    parser.add_argument("--ai", action="store_true", help="Render the annotated Lab 4 video.")
+    parser.add_argument("--ai-model", choices=("int8", "float32"), default="float32")
     args = parser.parse_args()
     if args.ffmpeg_path:
         print(get_ffmpeg_exe())
         return
     if args.input:
         normalize(args.input)
+    if args.ai:
+        if args.reuse_reference:
+            parser.error("--ai processes the source and cannot use --reuse-reference.")
+        make_ai_reference(args.ai_model)
+        return
     if not args.reuse_reference:
         make_reference()
     if not args.reference_only:
