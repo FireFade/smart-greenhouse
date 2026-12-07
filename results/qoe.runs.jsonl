@@ -1,6 +1,0 @@
-{"run": 1, "profile": "П1", "startup_s": 1.823, "switches": 2, "stalls": 1, "stall_s": 0.641, "avg_kbps": 2848, "levels_s": {"360": 2.1333333333333333, "480": 2.0000000000000004, "720": 56}, "video_s": 60.133332}
-{"run": 2, "profile": "П1", "startup_s": 0.35, "switches": 1, "stalls": 0, "stall_s": 0, "avg_kbps": 2902, "levels_s": {"360": 2.1333333333333333, "720": 58}, "video_s": 60.133332}
-{"run": 1, "profile": "П2", "startup_s": 1.204, "switches": 1, "stalls": 0, "stall_s": 0, "avg_kbps": 1293, "levels_s": {"360": 6.133333333333334, "480": 54}, "video_s": 60.133332}
-{"run": 2, "profile": "П2", "startup_s": 1.264, "switches": 1, "stalls": 0, "stall_s": 0, "avg_kbps": 1293, "levels_s": {"360": 6.133333333333334, "480": 54}, "video_s": 60.133332}
-{"run": 1, "profile": "П3", "startup_s": 3.268, "switches": 0, "stalls": 27, "stall_s": 18.094, "avg_kbps": 781, "levels_s": {"360": 60.13333333333333}, "video_s": 60.133332}
-{"run": 2, "profile": "П3", "startup_s": 3.186, "switches": 0, "stalls": 27, "stall_s": 18.141, "avg_kbps": 781, "levels_s": {"360": 60.13333333333333}, "video_s": 60.133332}
